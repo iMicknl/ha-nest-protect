@@ -323,3 +323,30 @@ async def test_remove_device_allowed_when_entry_not_loaded(hass):
     device = MagicMock(id="dev", identifiers={(DOMAIN, "SERIAL_A")})
 
     assert await async_remove_config_entry_device(hass, entry, device)
+
+
+async def test_subscriber_ignores_new_bucket_fields(hass):
+    """Fields Nest adds to streamed buckets must not stop updates."""
+    entry = _make_entry(hass)
+    topaz = {
+        "object_key": "topaz.A",
+        "object_revision": 2,
+        "object_timestamp": 2,
+        "value": {"serial_number": "SERIAL_A", "smoke_status": 0},
+        "field_nest_added": 1,
+    }
+    where = {
+        "object_key": "where.S",
+        "object_revision": 2,
+        "object_timestamp": 2,
+        "value": {"wheres": [{"name": "Hallway", "where_id": "W1"}]},
+        "field_nest_added": 1,
+    }
+
+    resubscribe, _ = await _run_subscriber(
+        hass, entry, [topaz, where], {"topaz.A", "kryptonite.B"}
+    )
+
+    assert entry.runtime_data.devices["topaz.A"].value["serial_number"] == "SERIAL_A"
+    assert entry.runtime_data.areas["W1"] == "Hallway"
+    resubscribe.assert_called_once()
