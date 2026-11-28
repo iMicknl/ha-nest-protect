@@ -28,6 +28,7 @@ from custom_components.nest_protect.const import (
     CONF_MASTER_TOKEN,
     MAX_AUTH_FAILURES,
     RECONNECT_INTERVALS,
+    SERVICE_ERROR_MIN_SECONDS,
     SUBSCRIBE_FAST_RESPONSE_WARNING,
     SUBSCRIBE_HEALTHY_SECONDS,
 )
@@ -654,6 +655,46 @@ async def test_subscriber_timeout_resets_failure_counter(hass):
         await _async_subscribe_for_data(hass, entry, _make_subscribe_data())
 
     assert sm.consecutive_auth_failures == 0
+
+
+async def test_subscriber_hung_session_refresh_backs_off(hass):
+    """A session refresh that hangs until its timeout is a failure, not a long-poll.
+
+    It takes as long as a healthy long-poll, so it used to reset every failure
+    counter and retry at once, polling a hanging Google or Nest every 30s.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "issue_token": ISSUE_TOKEN,
+            "cookies": COOKIES,
+            "account_type": "production",
+        },
+    )
+    entry.add_to_hass(hass)
+    client, sm = _make_subscriber_entry_data(hass, entry, consecutive_auth_failures=1)
+    now = 0.0
+
+    async def hang_until_timeout():
+        nonlocal now
+        now += SUBSCRIBE_HEALTHY_SECONDS
+        raise TimeoutError
+
+    with (
+        patch("custom_components.nest_protect._register_subscribe_task") as reschedule,
+        patch.object(sm, "ensure_session", side_effect=hang_until_timeout),
+        patch("custom_components.nest_protect.time.monotonic", side_effect=lambda: now),
+        patch(
+            "custom_components.nest_protect.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep,
+    ):
+        await _async_subscribe_for_data(hass, entry, _make_subscribe_data())
+
+    client.subscribe_for_data.assert_not_called()
+    assert sm.consecutive_errors == 1
+    assert sm.consecutive_auth_failures == 1
+    assert max(c.args[0] for c in sleep.await_args_list) >= SERVICE_ERROR_MIN_SECONDS
+    reschedule.assert_called_once()
 
 
 async def test_subscriber_connect_timeout_backs_off(hass):
