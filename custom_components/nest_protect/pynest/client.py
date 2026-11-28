@@ -8,7 +8,6 @@ import secrets
 import time
 from collections.abc import Callable, Collection, Iterable
 from http.cookiejar import http2time
-from http.cookies import CookieError, Morsel, SimpleCookie
 from random import randint
 from types import TracebackType
 from typing import Any, cast
@@ -89,20 +88,42 @@ def raise_for_google_throttling(response: ClientResponse, action: str) -> None:
         )
 
 
-def is_cookie_expired(morsel: Morsel[str]) -> bool:
-    """Return True if a Set-Cookie morsel tells the client to delete the cookie."""
+def is_cookie_expired(max_age: str | None, expires: str | None) -> bool:
+    """Return True if Set-Cookie attributes tell the client to delete the cookie."""
     # Max-Age takes precedence over Expires (RFC 6265 section 5.3).
-    if max_age := morsel["max-age"]:
+    if max_age:
         try:
             return int(max_age) <= 0
         except ValueError:
             pass
 
-    if expires := morsel["expires"]:
+    if expires:
         expires_at = http2time(expires)
         return expires_at is not None and expires_at <= time.time()
 
     return False
+
+
+def parse_set_cookie(header: str) -> tuple[str, str, bool] | None:
+    """Parse one Set-Cookie header into its name, value and whether it deletes.
+
+    Parsed by hand (RFC 6265 section 5.2) rather than with SimpleCookie, which
+    turns attributes it doesn't know, like Google's ``Priority=HIGH``, into
+    extra cookies and silently drops headers with unknown flags.
+    """
+    pair, _, attributes = header.partition(";")
+    name, sep, value = pair.partition("=")
+    name = name.strip()
+    if not sep or not name:
+        return None
+
+    attrs: dict[str, str] = {}
+    for attribute in attributes.split(";"):
+        key, _, attr_value = attribute.partition("=")
+        attrs[key.strip().lower()] = attr_value.strip()
+
+    expired = is_cookie_expired(attrs.get("max-age"), attrs.get("expires"))
+    return name, value.strip(), expired
 
 
 def collect_set_cookies(
@@ -125,18 +146,15 @@ def collect_set_cookies(
     deleted: set[str] = set()
 
     for header in set_cookie_headers:
-        jar: SimpleCookie = SimpleCookie()
-        try:
-            jar.load(header)
-        except CookieError:
+        if (parsed := parse_set_cookie(header)) is None:
             _LOGGER.debug("Ignoring unparsable Set-Cookie header from Google")
             continue
 
-        for morsel in jar.values():
-            if is_cookie_expired(morsel):
-                deleted.add(morsel.key)
-            else:
-                new_cookies[morsel.key] = morsel.value
+        name, value, expired = parsed
+        if expired:
+            deleted.add(name)
+        else:
+            new_cookies[name] = value
 
     return new_cookies, deleted - new_cookies.keys()
 

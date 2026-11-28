@@ -830,3 +830,24 @@ async def test_get_access_token_from_cookies_keeps_rotated_cookie_despite_deleti
         )
 
     assert nest_client.cookies == "SID=sid; __Secure-1PSIDTS=fresh"
+
+
+def test_collect_set_cookies_ignores_unknown_attributes():
+    """Google's Priority attribute and unknown flags must not create or drop cookies."""
+    new_cookies, expired = collect_set_cookies(
+        [
+            (
+                "SIDCC=abc; expires=Fri, 01-Jan-2100 00:00:00 GMT; path=/; "
+                "domain=.google.com; priority=high"
+            ),
+            (
+                "__Secure-1PSIDTS=fresh; Domain=.google.com; Path=/; Secure; "
+                "HttpOnly; Priority=HIGH; SameParty"
+            ),
+            "__Secure-3PSIDCC=; Max-Age=0; Partitioned",
+            "no-equals-sign; Path=/",
+        ]
+    )
+
+    assert new_cookies == {"SIDCC": "abc", "__Secure-1PSIDTS": "fresh"}
+    assert expired == {"__Secure-3PSIDCC"}
