@@ -640,7 +640,14 @@ async def _async_subscribe_for_data(
     try:
         await asyncio.sleep(0)
 
-        await sm.ensure_session()
+        try:
+            await sm.ensure_session()
+        except ConnectionTimeoutError:
+            raise
+        except TimeoutError as err:
+            # Not the long-poll timeout handled below: a hung refresh takes just
+            # as long, and would otherwise reset the counters and retry at once.
+            raise NestServiceException("Timed out refreshing the Nest session") from err
 
         try:
             result = await entry_data.client.subscribe_for_data(
