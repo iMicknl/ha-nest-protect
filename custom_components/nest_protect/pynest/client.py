@@ -648,6 +648,7 @@ class NestClient:
                 "X-nl-protocol-version": str(1),
             },
         ) as response:
+            raise_for_transient_status(response, "loading Nest data")
             result = await response.json()
 
             if "2fa_enabled" in result:

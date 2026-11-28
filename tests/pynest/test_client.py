@@ -960,3 +960,47 @@ async def test_get_first_data_ignores_new_fields(socket_enabled):
             result = await nest_client.get_first_data("access-token", "example-user")
 
     assert [b.object_key for b in result.updated_buckets] == ["topaz.A"]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize(
+    "make_response",
+    [
+        pytest.param(
+            lambda: web.json_response({"error": "unavailable"}, status=503), id="json"
+        ),
+        pytest.param(
+            lambda: web.Response(
+                text="<html>Service Unavailable</html>",
+                status=503,
+                content_type="text/html",
+            ),
+            id="html",
+        ),
+    ],
+)
+async def test_get_first_data_server_error_is_transient(socket_enabled, make_response):
+    """A Nest outage on app_launch must not look like a rejected session.
+
+    Setup treats a PynestException there as a rejected persisted session and
+    asks Google for a new token, which an outage doesn't call for.
+    """
+
+    async def api_response(request):
+        return make_response()
+
+    app = web.Application()
+    app.router.add_post("/api/0.1/user/example-user/app_launch", api_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.APP_LAUNCH_URL_FORMAT",
+                "{host}/api/0.1/user/{user_id}/app_launch",
+            ),
+            pytest.raises(NestServiceException),
+        ):
+            await nest_client.get_first_data("access-token", "example-user")
