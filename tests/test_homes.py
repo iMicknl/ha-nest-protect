@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nest_protect import (
@@ -54,6 +55,8 @@ ACCOUNT_BUCKETS = [
     _bucket("where.home-2", {"wheres": [{"where_id": "w2", "name": "Lobby"}]}),
     _bucket("safety_summary.home-1", {"total_critical_failures": 0}),
     _bucket("safety_summary.home-2", {"total_critical_failures": 0}),
+    _bucket("safety.home-1", {"audio_self_test_participants": ["P1"]}),
+    _bucket("safety.home-2", {"audio_self_test_participants": ["P2"]}),
     _bucket("user.1", {"email": "user@example.com"}),
 ]
 
@@ -141,6 +144,7 @@ def test_unselected_home_buckets_are_excluded():
         "widget_track.P2",
         "where.home-2",
         "safety_summary.home-2",
+        "safety.home-2",
     }
 
 
@@ -193,8 +197,23 @@ async def test_only_selected_home_is_set_up(hass: HomeAssistant):
         "widget_track.P1",
         "where.home-1",
         "safety_summary.home-1",
+        "safety.home-1",
         "user.1",
     }
+
+
+async def test_unselected_home_protects_are_not_reported_missing(hass: HomeAssistant):
+    """Protects of a home left out on purpose have no data, but aren't missing."""
+    entry = _entry(hass, {CONF_HOMES: ["home-1"]})
+    await _setup(hass, entry)
+
+    assert entry.runtime_data.protects_without_data == {}
+    assert (
+        ir.async_get(hass).async_get_issue(
+            DOMAIN, f"protects_without_data_{entry.entry_id}"
+        )
+        is None
+    )
 
 
 async def test_subscriber_ignores_unselected_home(hass: HomeAssistant):

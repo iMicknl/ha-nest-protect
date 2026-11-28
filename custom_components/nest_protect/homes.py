@@ -19,7 +19,12 @@ from .pynest.models import Bucket
 
 DEVICE_BUCKET_TYPES = {BucketType.TOPAZ, BucketType.KRYPTONITE}
 # Buckets keyed by the structure ID itself.
-HOME_BUCKET_TYPES = {BucketType.STRUCTURE, BucketType.SAFETY_SUMMARY, BucketType.WHERE}
+HOME_BUCKET_TYPES = {
+    BucketType.STRUCTURE,
+    BucketType.SAFETY,
+    BucketType.SAFETY_SUMMARY,
+    BucketType.WHERE,
+}
 
 STRUCTURE_PREFIX = f"{BucketType.STRUCTURE}."
 GRPC_DEVICE_PREFIX = "DEVICE_"
