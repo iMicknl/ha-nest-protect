@@ -24,6 +24,8 @@ CONF_MASTER_TOKEN: Final = "master_token"
 CONF_GOOGLE_EMAIL: Final = "google_email"
 CONF_ANDROID_ID: Final = "android_id"
 CONF_OAUTH_TOKEN: Final = "oauth_token"
+# Option: structure IDs of the homes to add. Absent means every home.
+CONF_HOMES: Final = "homes"
 CREDENTIAL_KEYS: Final = (
     CONF_ANDROID_ID,
     CONF_COOKIES,
@@ -44,6 +46,10 @@ PLATFORMS: list[Platform] = [
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_FORMAT: Final = "nest_protect_{entry_id}"
 SESSION_EXPIRY_BUFFER_SECONDS: Final = 300  # 5 minutes
+# A cached Google token needs at least this much life left to mint a Nest
+# session from. The session is refreshed SESSION_EXPIRY_BUFFER_SECONDS before
+# it expires, when the token it was minted from has about that much left too.
+GOOGLE_TOKEN_REUSE_MIN_SECONDS: Final = 900  # 15 minutes
 # Minimum and maximum pause for all Google refreshes after a throttling response.
 GOOGLE_THROTTLE_SECONDS: Final = 900  # 15 minutes
 GOOGLE_THROTTLE_MAX_SECONDS: Final = 21600  # 6 hours
@@ -53,7 +59,8 @@ BACKOFF_INTERVALS: Final = (30, 60, 120, 300, 600)  # seconds, capped at 10 min
 SERVICE_ERROR_MIN_SECONDS: Final = 120
 PYNEST_ERROR_MIN_SECONDS: Final = 60
 # A lock stream rejected sooner than this after its last auth failure counts
-# as the same failure streak, even if it delivered data in between.
+# as the same failure streak, even if it delivered data in between. A later
+# rejection starts a new streak, with or without data in between.
 LOCK_AUTH_SETTLE_SECONDS: Final = 300
 RECONNECT_INTERVALS: Final = (5, 15, 30, 60, 120, 300)  # seconds, capped at 5 min
 # A subscribe attempt that fails sooner than this counts as a connection failure;

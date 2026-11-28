@@ -23,8 +23,12 @@ from custom_components.nest_protect import (
 from custom_components.nest_protect.const import (
     BACKOFF_INTERVALS,
     CONF_COOKIES,
+    CONF_GOOGLE_EMAIL,
+    CONF_ISSUE_TOKEN,
+    CONF_MASTER_TOKEN,
     MAX_AUTH_FAILURES,
     RECONNECT_INTERVALS,
+    SERVICE_ERROR_MIN_SECONDS,
     SUBSCRIBE_FAST_RESPONSE_WARNING,
     SUBSCRIBE_HEALTHY_SECONDS,
 )
@@ -512,7 +516,9 @@ async def test_command_refresh_persists_rotated_cookies(
     async def rotate(*args):
         client.refreshed_cookies = rotated_cookies
         client.cookies = rotated_cookies
-        client.auth = MagicMock(access_token="google-token", is_expired=lambda: False)
+        client.auth = MagicMock(
+            access_token="google-token", is_expired=lambda buffer_seconds=0: False
+        )
         return client.auth
 
     command = AsyncMock(side_effect=[NotAuthenticatedException(), "ok"])
@@ -613,7 +619,9 @@ def _rotate_cookies_on_token_refresh(client, new_cookies):
 
     def rotate():
         client.refreshed_cookies = new_cookies
-        client.auth = MagicMock(access_token="google-token", is_expired=lambda: False)
+        client.auth = MagicMock(
+            access_token="google-token", is_expired=lambda buffer_seconds=0: False
+        )
 
     client.get_access_token = AsyncMock(side_effect=rotate)
 
@@ -647,6 +655,46 @@ async def test_subscriber_timeout_resets_failure_counter(hass):
         await _async_subscribe_for_data(hass, entry, _make_subscribe_data())
 
     assert sm.consecutive_auth_failures == 0
+
+
+async def test_subscriber_hung_session_refresh_backs_off(hass):
+    """A session refresh that hangs until its timeout is a failure, not a long-poll.
+
+    It takes as long as a healthy long-poll, so it used to reset every failure
+    counter and retry at once, polling a hanging Google or Nest every 30s.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "issue_token": ISSUE_TOKEN,
+            "cookies": COOKIES,
+            "account_type": "production",
+        },
+    )
+    entry.add_to_hass(hass)
+    client, sm = _make_subscriber_entry_data(hass, entry, consecutive_auth_failures=1)
+    now = 0.0
+
+    async def hang_until_timeout():
+        nonlocal now
+        now += SUBSCRIBE_HEALTHY_SECONDS
+        raise TimeoutError
+
+    with (
+        patch("custom_components.nest_protect._register_subscribe_task") as reschedule,
+        patch.object(sm, "ensure_session", side_effect=hang_until_timeout),
+        patch("custom_components.nest_protect.time.monotonic", side_effect=lambda: now),
+        patch(
+            "custom_components.nest_protect.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep,
+    ):
+        await _async_subscribe_for_data(hass, entry, _make_subscribe_data())
+
+    client.subscribe_for_data.assert_not_called()
+    assert sm.consecutive_errors == 1
+    assert sm.consecutive_auth_failures == 1
+    assert max(c.args[0] for c in sleep.await_args_list) >= SERVICE_ERROR_MIN_SECONDS
+    reschedule.assert_called_once()
 
 
 async def test_subscriber_connect_timeout_backs_off(hass):
@@ -1094,6 +1142,35 @@ async def test_subscriber_rejected_credentials_start_reauth(hass, caplog):
     reauth.assert_called_once_with(hass)
     entry.runtime_data.stream_health.async_mark_unavailable.assert_called_once()
     assert "Google rejected the stored credentials (USER_LOGGED_OUT)" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("data", "hint_expected"),
+    [
+        ({CONF_COOKIES: "SID=x", CONF_ISSUE_TOKEN: "https://issue"}, True),
+        ({CONF_MASTER_TOKEN: "aas_et/x", CONF_GOOGLE_EMAIL: "a@b.c"}, False),
+    ],
+)
+async def test_rejected_cookies_point_to_master_token(
+    hass, caplog, data, hint_expected
+):
+    """Cookie entries are told about the master token when Google signs them out."""
+    entry = MockConfigEntry(domain=DOMAIN, data=data)
+    entry.add_to_hass(hass)
+    _, sm = _make_subscriber_entry_data(hass, entry)
+
+    with (
+        patch("custom_components.nest_protect._register_subscribe_task"),
+        patch.object(
+            sm,
+            "ensure_session",
+            side_effect=BadCredentialsException("USER_LOGGED_OUT"),
+        ),
+        patch.object(entry, "async_start_reauth"),
+    ):
+        await _async_subscribe_for_data(hass, entry, _make_subscribe_data())
+
+    assert ("with a master token instead" in caplog.text) is hint_expected
 
 
 @pytest.mark.parametrize("transport", ["subscriber", "lock"])
