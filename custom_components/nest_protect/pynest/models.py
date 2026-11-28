@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from .enums import BucketType
+
+
+def from_api[T](cls: type[T], data: Mapping[str, Any]) -> T:
+    """Build a dataclass from an API response, ignoring fields it doesn't declare.
+
+    Nest and Google add response fields without notice. Passed straight to the
+    constructor they raise TypeError, which stops sign-in or updates for everyone.
+    """
+    if not isinstance(data, Mapping):
+        # Callers catch TypeError as "unexpected response", as before.
+        raise TypeError(f"Expected a JSON object, got {type(data).__name__}")
+    names = {f.name for f in fields(cls) if f.init}
+    return cls(**{key: value for key, value in data.items() if key in names})
 
 
 @dataclass
@@ -131,7 +145,7 @@ class Bucket:
                 pass
             else:
                 # Convert dictionary to WhereBucketValue instance
-                self.value = WhereBucketValue(**self.value)
+                self.value = from_api(WhereBucketValue, self.value)
 
 
 @dataclass
@@ -154,11 +168,11 @@ class BucketValue:
 class WhereBucketValue(BucketValue):
     """Nest Protect values."""
 
-    wheres: list[Where] = field(default_factory=Where)
+    wheres: list[Where] = field(default_factory=list)
 
     def __post_init__(self):
         """TODO."""
-        self.wheres = [Where(**w) for w in self.wheres] if self.wheres else []
+        self.wheres = [from_api(Where, w) for w in self.wheres] if self.wheres else []
 
 
 @dataclass
@@ -393,5 +407,7 @@ class FirstDataAPIResponse:
     def __post_init__(self):
         """TODO."""
         self.updated_buckets = (
-            [Bucket(**b) for b in self.updated_buckets] if self.updated_buckets else []
+            [from_api(Bucket, b) for b in self.updated_buckets]
+            if self.updated_buckets
+            else []
         )

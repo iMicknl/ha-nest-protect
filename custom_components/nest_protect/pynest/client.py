@@ -54,6 +54,7 @@ from .models import (
     NestEnvironment,
     NestResponse,
     NestUrls,
+    from_api,
 )
 
 _LOGGER = logging.getLogger(__package__)
@@ -310,7 +311,7 @@ class NestClient:
 
                 raise Exception(result["error"])
 
-            self.auth = GoogleAuthResponse(**result)
+            self.auth = from_api(GoogleAuthResponse, result)
 
             return self.auth
 
@@ -535,7 +536,7 @@ class NestClient:
                 )
 
             try:
-                auth = GoogleAuthResponseForCookies(**result)
+                auth = from_api(GoogleAuthResponseForCookies, result)
             except TypeError as exception:
                 raise PynestException(
                     f"Unexpected Google access token response fields: {list(result)}"
@@ -570,7 +571,7 @@ class NestClient:
             raise_for_transient_status(response, "requesting Nest JWT")
             result = await response.json()
             try:
-                nest_auth = NestAuthResponse(**result)
+                nest_auth = from_api(NestAuthResponse, result)
             except TypeError as exception:
                 raise PynestException(
                     f"{response.status} unexpected Nest JWT response"
@@ -613,7 +614,7 @@ class NestClient:
                 )
 
             try:
-                self.nest_session = NestResponse(**nest_response)
+                self.nest_session = from_api(NestResponse, nest_response)
             except Exception as exception:
                 nest_response = await response.text()
 
@@ -661,7 +662,7 @@ class NestClient:
                     f"{response.status} error while subscribing - {result}"
                 )
 
-            result = FirstDataAPIResponse(**result)
+            result = from_api(FirstDataAPIResponse, result)
 
             self.transport_url = result.service_urls["urls"]["transport_url"]
 

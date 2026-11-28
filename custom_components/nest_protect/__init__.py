@@ -76,6 +76,7 @@ from .pynest.models import (
     FirstDataAPIResponse,
     TopazBucket,
     WhereBucketValue,
+    from_api,
 )
 from .session import NestSessionManager
 from .stream_health import StreamHealth
@@ -677,7 +678,7 @@ async def _async_subscribe_for_data(
 
             # Nest Protect
             if key.startswith("topaz."):
-                topaz = TopazBucket(**bucket)
+                topaz = from_api(TopazBucket, bucket)
                 entry_data.devices[key] = topaz
 
                 # TODO investigate if we want to use dispatcher, or get data from entry data in sensors
@@ -685,26 +686,26 @@ async def _async_subscribe_for_data(
 
             # Areas
             if key.startswith("where."):
-                bucket_value = Bucket(**bucket).value
+                bucket_value = from_api(Bucket, bucket).value
                 for area in bucket_value.wheres:
                     entry_data.areas[area.where_id] = area.name
 
             # Temperature Sensors
             if key.startswith("kryptonite."):
-                kryptonite = Bucket(**bucket)
+                kryptonite = from_api(Bucket, bucket)
                 entry_data.devices[key] = kryptonite
 
                 async_dispatcher_send(hass, key, kryptonite)
 
             # Nest Protect connectivity
             if key.startswith("widget_track."):
-                widget_track = Bucket(**bucket)
+                widget_track = from_api(Bucket, bucket)
                 entry_data.widget_tracks[key] = widget_track
 
                 async_dispatcher_send(hass, key, widget_track)
             # Home safety summaries
             if key in entry_data.safety_summaries:
-                safety_summary = Bucket(**bucket)
+                safety_summary = from_api(Bucket, bucket)
                 entry_data.safety_summaries[key] = safety_summary
 
                 async_dispatcher_send(hass, key, safety_summary)

@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.nest_protect.pynest.models import (
+    Bucket,
     GoogleAuthResponse,
     NestResponse,
 )
@@ -144,3 +145,27 @@ def test_google_auth_response_expiry_survives_dst_fall_back():
         _DstClock.utc += datetime.timedelta(minutes=70)
         _DstClock.offset = datetime.timedelta(hours=-8)
         assert auth.is_expired() is True
+
+
+def test_where_bucket_without_wheres_has_no_areas():
+    """A where bucket that lists no areas parses to an empty list."""
+    bucket = Bucket(
+        object_key="where.S", object_revision=1, object_timestamp=1, value={}
+    )
+
+    assert bucket.value.wheres == []
+
+
+def test_where_bucket_ignores_new_fields():
+    """Fields Nest adds to a where bucket or an area must not break parsing."""
+    bucket = Bucket(
+        object_key="where.S",
+        object_revision=1,
+        object_timestamp=1,
+        value={
+            "wheres": [{"name": "Hallway", "where_id": "W1", "label": "new"}],
+            "field_nest_added": 1,
+        },
+    )
+
+    assert [(w.where_id, w.name) for w in bucket.value.wheres] == [("W1", "Hallway")]

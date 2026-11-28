@@ -120,7 +120,7 @@ async def test_authenticate_unexpected_jwt_response(socket_enabled):
     """An unexpected JWT response shape raises a pynest exception."""
 
     async def make_jwt_response(request):
-        return web.json_response({"jwt": "token", "unexpected": True})
+        return web.json_response(["not", "an", "object"])
 
     app = web.Application()
     app.router.add_post("/jwt", make_jwt_response)
@@ -851,3 +851,112 @@ def test_collect_set_cookies_ignores_unknown_attributes():
 
     assert new_cookies == {"SIDCC": "abc", "__Secure-1PSIDTS": "fresh"}
     assert expired == {"__Secure-3PSIDCC"}
+
+
+@pytest.mark.enable_socket
+async def test_get_access_token_from_cookies_ignores_new_fields(socket_enabled):
+    """A field Google adds to its token response must not break sign-in."""
+
+    async def make_token_response(request):
+        return web.json_response(
+            {
+                "token_type": "Bearer",
+                "access_token": "new-access-token",
+                "scope": "The scope",
+                "expires_in": 3600,
+                "field_google_added": True,
+            }
+        )
+
+    app = web.Application()
+    app.router.add_get("/issue-token", make_token_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        url = server.make_url("/issue-token")
+        auth = await nest_client.get_access_token_from_cookies(str(url), "cookies")
+
+    assert auth.access_token == "new-access-token"
+
+
+@pytest.mark.enable_socket
+async def test_authenticate_ignores_new_session_fields(socket_enabled):
+    """A field Nest adds to its session response must not break sign-in."""
+
+    async def issue_jwt(request):
+        return web.json_response({"jwt": "nest-jwt", "field_nest_added": 1})
+
+    async def session_response(request):
+        return web.json_response(
+            {
+                "access_token": "nest-token",
+                "email": "user@example.com",
+                "expires_in": "Fri, 01-Jan-2100 00:00:00 GMT",
+                "userid": "example-user",
+                "is_superuser": False,
+                "language": "en_US",
+                "weave": {},
+                "user": "user.example-user",
+                "is_staff": False,
+                "field_nest_added": {"some": "value"},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/issue_jwt", issue_jwt)
+    app.router.add_get("/session", session_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.NEST_AUTH_URL_JWT",
+                f"{base}/issue_jwt",
+            ),
+        ):
+            nest_session = await nest_client.authenticate("google-token")
+
+    assert nest_session.userid == "example-user"
+
+
+@pytest.mark.enable_socket
+async def test_get_first_data_ignores_new_fields(socket_enabled):
+    """Fields Nest adds to app_launch or to a bucket must not break setup."""
+
+    async def api_response(request):
+        return web.json_response(
+            {
+                "updated_buckets": [
+                    {
+                        "object_key": "topaz.A",
+                        "object_revision": 1,
+                        "object_timestamp": 1,
+                        "value": {"serial_number": "SERIAL_A"},
+                        "field_nest_added": 1,
+                    }
+                ],
+                "service_urls": {"urls": {"transport_url": "https://t.example.com"}},
+                "weather_for_structures": {},
+                "2fa_enabled": False,
+                "field_nest_added": 1,
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/api/0.1/user/example-user/app_launch", api_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.APP_LAUNCH_URL_FORMAT",
+                "{host}/api/0.1/user/{user_id}/app_launch",
+            ),
+        ):
+            result = await nest_client.get_first_data("access-token", "example-user")
+
+    assert [b.object_key for b in result.updated_buckets] == ["topaz.A"]
