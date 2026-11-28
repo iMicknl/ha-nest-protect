@@ -271,15 +271,16 @@ class GoogleAuthResponse:
 
     def __post_init__(self):
         """Set the expiry date during post init."""
-        self.expiry_date = datetime.datetime.now() + datetime.timedelta(
+        # UTC, so a DST change can't make an expired token look valid again.
+        self.expiry_date = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             seconds=self.expires_in
         )
 
     def is_expired(self, buffer_seconds: int = 0):
         """Check if access token is expired, with optional early-expiry buffer."""
-        return self.expiry_date <= datetime.datetime.now() + datetime.timedelta(
-            seconds=buffer_seconds
-        )
+        return self.expiry_date <= datetime.datetime.now(
+            datetime.UTC
+        ) + datetime.timedelta(seconds=buffer_seconds)
 
 
 @dataclass
