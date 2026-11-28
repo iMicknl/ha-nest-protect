@@ -6,9 +6,8 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from http.cookiejar import http2time
-from http.cookies import Morsel
 from random import randint
 from types import TracebackType
 from typing import Any, cast
@@ -89,20 +88,75 @@ def raise_for_google_throttling(response: ClientResponse, action: str) -> None:
         )
 
 
-def is_cookie_expired(morsel: Morsel[str]) -> bool:
-    """Return True if a Set-Cookie morsel tells the client to delete the cookie."""
+def is_cookie_expired(max_age: str | None, expires: str | None) -> bool:
+    """Return True if Set-Cookie attributes tell the client to delete the cookie."""
     # Max-Age takes precedence over Expires (RFC 6265 section 5.3).
-    if max_age := morsel["max-age"]:
+    if max_age:
         try:
             return int(max_age) <= 0
         except ValueError:
             pass
 
-    if expires := morsel["expires"]:
+    if expires:
         expires_at = http2time(expires)
         return expires_at is not None and expires_at <= time.time()
 
     return False
+
+
+def parse_set_cookie(header: str) -> tuple[str, str, bool] | None:
+    """Parse one Set-Cookie header into its name, value and whether it deletes.
+
+    Parsed by hand (RFC 6265 section 5.2) rather than with SimpleCookie, which
+    turns attributes it doesn't know, like Google's ``Priority=HIGH``, into
+    extra cookies and silently drops headers with unknown flags.
+    """
+    pair, _, attributes = header.partition(";")
+    name, sep, value = pair.partition("=")
+    name = name.strip()
+    if not sep or not name:
+        return None
+
+    attrs: dict[str, str] = {}
+    for attribute in attributes.split(";"):
+        key, _, attr_value = attribute.partition("=")
+        attrs[key.strip().lower()] = attr_value.strip()
+
+    expired = is_cookie_expired(attrs.get("max-age"), attrs.get("expires"))
+    return name, value.strip(), expired
+
+
+def collect_set_cookies(
+    set_cookie_headers: Iterable[str],
+) -> tuple[dict[str, str], set[str]]:
+    """Split raw Set-Cookie headers into rotated values and deleted names.
+
+    Google regularly sends several Set-Cookie headers for one name in a single
+    response, scoped to different domains or paths: a fresh value for
+    ``.google.com`` next to a deletion of a stale host-only copy, for example.
+    ``ClientResponse.cookies`` keys morsels by name only, so whichever header
+    comes last wins, and a trailing deletion would throw away the fresh value
+    and remove the cookie from the stored header altogether. Google then sees an
+    incomplete cookie set on the next refresh and answers USER_LOGGED_OUT.
+
+    The stored cookie header has no domain or path information, so a name only
+    counts as deleted when no header in the response sets a value for it.
+    """
+    new_cookies: dict[str, str] = {}
+    deleted: set[str] = set()
+
+    for header in set_cookie_headers:
+        if (parsed := parse_set_cookie(header)) is None:
+            _LOGGER.debug("Ignoring unparsable Set-Cookie header from Google")
+            continue
+
+        name, value, expired = parsed
+        if expired:
+            deleted.add(name)
+        else:
+            new_cookies[name] = value
+
+    return new_cookies, deleted - new_cookies.keys()
 
 
 def parse_retry_after(value: str | None) -> float | None:
@@ -430,13 +484,18 @@ class NestClient:
             },
         ) as response:
             # Capture refreshed cookies from Google's response
-            new_cookies: dict[str, str] = {}
-            expired_cookies: set[str] = set()
-            for cookie in response.cookies.values():
-                if is_cookie_expired(cookie):
-                    expired_cookies.add(cookie.key)
-                else:
-                    new_cookies[cookie.key] = cookie.value
+            # Read the raw headers: response.cookies keeps one morsel per name.
+            new_cookies, expired_cookies = collect_set_cookies(
+                response.headers.getall("Set-Cookie", ())
+            )
+            if new_cookies or expired_cookies:
+                # Names only: the values are credentials.
+                _LOGGER.debug(
+                    "Google cookie update (status %s): rotated %s, deleted %s",
+                    response.status,
+                    sorted(new_cookies),
+                    sorted(expired_cookies),
+                )
 
             # Rotated values apply at once: the superseded set stops working
             # even if this request then fails. Deletions wait for a successful
