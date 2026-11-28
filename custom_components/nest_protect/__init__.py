@@ -34,6 +34,7 @@ from .const import (
     CONF_ANDROID_ID,
     CONF_COOKIES,
     CONF_GOOGLE_EMAIL,
+    CONF_HOMES,
     CONF_ISSUE_TOKEN,
     CONF_MASTER_TOKEN,
     CONF_REFRESH_TOKEN,
@@ -50,6 +51,12 @@ from .const import (
     SUBSCRIBE_FAST_RESPONSE_WARNING,
     SUBSCRIBE_HEALTHY_SECONDS,
     SUBSCRIBE_MIN_INTERVAL_SECONDS,
+)
+from .homes import (
+    DEVICE_BUCKET_TYPES,
+    account_homes,
+    excluded_bucket_keys,
+    is_excluded_resource,
 )
 from .lock import discovery_signal, lock_signal
 from .pynest.client import NestClient
@@ -70,11 +77,10 @@ from .pynest.models import (
     FirstDataAPIResponse,
     TopazBucket,
     WhereBucketValue,
+    from_api,
 )
 from .session import NestSessionManager
 from .stream_health import StreamHealth
-
-DEVICE_BUCKET_TYPES = {BucketType.TOPAZ, BucketType.KRYPTONITE}
 
 
 @dataclass
@@ -100,6 +106,10 @@ class HomeAssistantNestProtectData:
     listed_device_keys: set[str] | None = None
     # Protect keys a home lists but Nest sent no topaz bucket for, by structure id.
     protects_without_data: dict[str, set[str]] = field(default_factory=dict)
+    # Every home on the account, selected or not, as structure ID to name.
+    homes: dict[str, str] = field(default_factory=dict)
+    # Bucket keys, including swarm device keys, of homes that aren't selected.
+    excluded_keys: set[str] = field(default_factory=set)
 
 
 type NestProtectConfigEntry = ConfigEntry[HomeAssistantNestProtectData]
@@ -172,6 +182,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry):
     if data is None:
         raise ConfigEntryAuthFailed("No credentials available")
 
+    homes = account_homes(data.updated_buckets)
+    excluded_keys: set[str] = set()
+    if (selected_homes := entry.options.get(CONF_HOMES)) is not None:
+        excluded_keys = excluded_bucket_keys(data.updated_buckets, selected_homes)
+        # Also keeps the subscription from waking up for the other homes.
+        data.updated_buckets = [
+            b for b in data.updated_buckets if b.object_key not in excluded_keys
+        ]
+
     device_buckets: list[Bucket] = []
     widget_tracks: dict[str, Bucket] = {}
     safety_summary_buckets: list[Bucket] = []
@@ -227,6 +246,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry):
         stream_health=StreamHealth(hass, entry.entry_id),
         listed_device_keys=listed_device_keys,
         protects_without_data=_protects_without_data(data.updated_buckets),
+        homes=homes,
+        excluded_keys=excluded_keys,
     )
     entry.runtime_data = entry_data
     # The first data fetch above counts as a response and starts the deadline.
@@ -381,17 +402,24 @@ def _is_reported_device(
 def _async_remove_stale_devices(
     hass: HomeAssistant, entry: ConfigEntry, entry_data: HomeAssistantNestProtectData
 ) -> None:
-    """Remove Protects and temperature sensors that left the account."""
+    """Remove Protects and temperature sensors that left the account or its homes."""
     device_registry = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
         if _is_reported_device(hass, entry_data, device):
             continue
 
         # Only Protect and temperature sensor devices are known at this point;
-        # locks are discovered later over gRPC, so anything else is kept.
+        # locks are discovered later over gRPC, so anything else is kept unless
+        # it is a home that is no longer selected.
         bucket_keys = _device_bucket_keys(hass, device.id)
-        if not bucket_keys or any(
-            key.partition(".")[0] not in DEVICE_BUCKET_TYPES for key in bucket_keys
+        if not any(
+            domain == DOMAIN and identifier in entry_data.excluded_keys
+            for domain, identifier in device.identifiers
+        ) and (
+            not bucket_keys
+            or any(
+                key.partition(".")[0] not in DEVICE_BUCKET_TYPES for key in bucket_keys
+            )
         ):
             continue
 
@@ -435,6 +463,9 @@ async def _async_observe_locks_loop(
                     sm.record_auth_success()
                 new_locks: dict[str, LockState] = {}
                 for resource_id, lock_state in batch.items():
+                    if is_excluded_resource(resource_id, entry_data.excluded_keys):
+                        _async_remove_lock_device(hass, entry, lock_state)
+                        continue
                     previous = cache.get(resource_id)
                     cache[resource_id] = lock_state
                     if previous is None:
@@ -450,8 +481,15 @@ async def _async_observe_locks_loop(
         except asyncio.CancelledError:
             raise
         except NestLockAuthException as err:
+            now = time.monotonic()
+            # A refreshed session is rejected within seconds if it is bad. One
+            # that outlived the settle window expired normally: Nest sessions
+            # last about an hour, and a quiet lock sends no batch in between.
+            if auth_failures and now - last_auth_failure >= LOCK_AUTH_SETTLE_SECONDS:
+                auth_failures = 0
+                sm.record_auth_success()
             auth_failures += 1
-            last_auth_failure = time.monotonic()
+            last_auth_failure = now
             sm.record_auth_failure()
             if auth_failures >= MAX_AUTH_FAILURES or sm.should_trigger_reauth:
                 LOGGER.warning(
@@ -471,6 +509,9 @@ async def _async_observe_locks_loop(
             await asyncio.sleep(delay)
             if not await _async_recover_session(hass, entry, entry_data):
                 return
+            if sm.last_refresh_unreachable:
+                # Not a verdict on the credentials; see async_refresh_session.
+                auth_failures = max(0, auth_failures - 1)
         except Exception:
             LOGGER.exception("Lock observe loop failed unexpectedly")
             return
@@ -479,6 +520,20 @@ async def _async_observe_locks_loop(
             # there is nothing to watch on this account.
             LOGGER.debug("Lock observer: no locks on this account, stopping")
             return
+
+
+@callback
+def _async_remove_lock_device(
+    hass: HomeAssistant, entry: ConfigEntry, lock_state: LockState
+) -> None:
+    """Remove the device of a lock in a home that is no longer selected."""
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, lock_state.serial_number), entry.entry_id
+    )
+    if device is not None:
+        LOGGER.debug("Removing lock %s of a home that is not selected", device.id)
+        device_registry.async_remove_device(device.id)
 
 
 async def async_unload_entry(
@@ -558,11 +613,7 @@ async def _async_recover_session(
     try:
         await entry_data.session_manager.async_refresh_session()
     except BadCredentialsException as err:
-        LOGGER.warning(
-            "Google rejected the stored credentials (%s). Please re-authenticate "
-            "the Nest Protect integration",
-            err,
-        )
+        _log_rejected_credentials(entry, err)
         _async_start_reauth(hass, entry, entry_data)
         return False
     except (
@@ -578,6 +629,26 @@ async def _async_recover_session(
         LOGGER.exception("Unexpected error during session recovery; retrying later")
 
     return _is_loaded(entry)
+
+
+def _log_rejected_credentials(
+    entry: NestProtectConfigEntry, err: BadCredentialsException
+) -> None:
+    """Warn that Google rejected the credentials, with a hint for cookie users."""
+    hint = ""
+    if not entry.data.get(CONF_MASTER_TOKEN) and entry.data.get(CONF_COOKIES):
+        # Browser cookies end when the browser they came from rotates or signs
+        # out its own Google session, often within hours if it stays in use.
+        hint = (
+            ". If browser cookies keep expiring within hours, re-authenticate "
+            "with a master token instead (see the README)"
+        )
+    LOGGER.warning(
+        "Google rejected the stored credentials (%s). Please re-authenticate "
+        "the Nest Protect integration%s",
+        err,
+        hint,
+    )
 
 
 @callback
@@ -664,7 +735,14 @@ async def _async_subscribe_for_data(
     try:
         await asyncio.sleep(0)
 
-        await sm.ensure_session()
+        try:
+            await sm.ensure_session()
+        except ConnectionTimeoutError:
+            raise
+        except TimeoutError as err:
+            # Not the long-poll timeout handled below: a hung refresh takes just
+            # as long, and would otherwise reset the counters and retry at once.
+            raise NestServiceException("Timed out refreshing the Nest session") from err
 
         try:
             result = await entry_data.client.subscribe_for_data(
@@ -691,6 +769,8 @@ async def _async_subscribe_for_data(
         # TODO write this data away in a better way, best would be to directly model API responses in client
         for bucket in result["objects"]:
             key = bucket["object_key"]
+            if key in entry_data.excluded_keys:
+                continue
 
             # Bucket list, used to detect devices added to or removed from the account
             if key.startswith(f"{BucketType.BUCKETS}."):
@@ -700,7 +780,7 @@ async def _async_subscribe_for_data(
 
             # Nest Protect
             if key.startswith("topaz."):
-                topaz = TopazBucket(**bucket)
+                topaz = from_api(TopazBucket, bucket)
                 entry_data.devices[key] = topaz
 
                 # TODO investigate if we want to use dispatcher, or get data from entry data in sensors
@@ -708,26 +788,26 @@ async def _async_subscribe_for_data(
 
             # Areas
             if key.startswith("where."):
-                bucket_value = Bucket(**bucket).value
+                bucket_value = from_api(Bucket, bucket).value
                 for area in bucket_value.wheres:
                     entry_data.areas[area.where_id] = area.name
 
             # Temperature Sensors
             if key.startswith("kryptonite."):
-                kryptonite = Bucket(**bucket)
+                kryptonite = from_api(Bucket, bucket)
                 entry_data.devices[key] = kryptonite
 
                 async_dispatcher_send(hass, key, kryptonite)
 
             # Nest Protect connectivity
             if key.startswith("widget_track."):
-                widget_track = Bucket(**bucket)
+                widget_track = from_api(Bucket, bucket)
                 entry_data.widget_tracks[key] = widget_track
 
                 async_dispatcher_send(hass, key, widget_track)
             # Home safety summaries
             if key in entry_data.safety_summaries:
-                safety_summary = Bucket(**bucket)
+                safety_summary = from_api(Bucket, bucket)
                 entry_data.safety_summaries[key] = safety_summary
 
                 async_dispatcher_send(hass, key, safety_summary)
@@ -825,12 +905,15 @@ async def _async_subscribe_for_data(
             _async_start_reauth(hass, entry, entry_data)
             return
 
+        # Network errors during recovery don't add to the auth count, so let
+        # them stretch the pause instead.
+        delay = max(sm.backoff_interval, sm.error_backoff_interval)
         LOGGER.debug(
             "Subscriber: retrying in %ds (attempt %d)",
-            sm.backoff_interval,
+            delay,
             sm.consecutive_auth_failures,
         )
-        await asyncio.sleep(sm.backoff_interval)
+        await asyncio.sleep(delay)
 
         if not await _async_recover_session(hass, entry, entry_data):
             return
@@ -838,11 +921,7 @@ async def _async_subscribe_for_data(
         _register_subscribe_task(hass, entry, data)
 
     except BadCredentialsException as err:
-        LOGGER.warning(
-            "Google rejected the stored credentials (%s). Please re-authenticate "
-            "the Nest Protect integration",
-            err,
-        )
+        _log_rejected_credentials(entry, err)
         _async_start_reauth(hass, entry, entry_data)
         return
 

@@ -454,3 +454,30 @@ async def test_setup_ignores_malformed_protect_lists(hass, buckets):
     assert entry.runtime_data.protects_without_data == {}
     assert _protects_issue(hass, entry) is None
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_subscriber_ignores_new_bucket_fields(hass):
+    """Fields Nest adds to streamed buckets must not stop updates."""
+    entry = _make_entry(hass)
+    topaz = {
+        "object_key": "topaz.A",
+        "object_revision": 2,
+        "object_timestamp": 2,
+        "value": {"serial_number": "SERIAL_A", "smoke_status": 0},
+        "field_nest_added": 1,
+    }
+    where = {
+        "object_key": "where.S",
+        "object_revision": 2,
+        "object_timestamp": 2,
+        "value": {"wheres": [{"name": "Hallway", "where_id": "W1"}]},
+        "field_nest_added": 1,
+    }
+
+    resubscribe, _ = await _run_subscriber(
+        hass, entry, [topaz, where], {"topaz.A", "kryptonite.B"}
+    )
+
+    assert entry.runtime_data.devices["topaz.A"].value["serial_number"] == "SERIAL_A"
+    assert entry.runtime_data.areas["W1"] == "Hallway"
+    resubscribe.assert_called_once()
