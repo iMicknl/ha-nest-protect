@@ -28,32 +28,35 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Bump version in manifest.json and pyproject.toml
-        run: |
-          VERSION=${{ steps.retrieve-version.outputs.version }}
-          jq --arg v "$VERSION" '.version = $v' custom_components/nest_protect/manifest.json > tmp.json
-          mv tmp.json custom_components/nest_protect/manifest.json
-          # Also updates the project's entry in uv.lock.
-          uv version "$VERSION" --no-sync
-
-      - name: Commit and push changes
+      - name: Bump the version and push the tag and main
+        env:
+          VERSION: ${{ steps.retrieve-version.outputs.version }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
 
-          git add custom_components/nest_protect/manifest.json pyproject.toml uv.lock
-          git commit -m "Bump version to ${{ steps.retrieve-version.outputs.version }}"
+          bump() {
+            jq --arg v "$VERSION" '.version = $v' custom_components/nest_protect/manifest.json > tmp.json
+            mv tmp.json custom_components/nest_protect/manifest.json
+            # Also updates the project's entry in uv.lock.
+            uv version "$VERSION" --no-sync
+            git add custom_components/nest_protect/manifest.json pyproject.toml uv.lock
+            git commit -m "Bump version to $VERSION"
+          }
 
-          git tag -f -a ${{ github.event.release.tag_name }} -m "Release ${{ steps.retrieve-version.outputs.version }}"
-          # The tag is what HACS installs, so it goes first and can't be
-          # blocked by main having moved on since the release was cut.
-          git push origin -f ${{ github.event.release.tag_name }}
+          bump
+          git tag -f -a "$TAG" -m "Release $VERSION"
+          # The tag is what HACS installs, so it goes first.
+          git push origin -f "$TAG"
 
-          if git merge-base --is-ancestor origin/main HEAD; then
-            git push origin HEAD:main
-          else
-            echo "::warning::main has moved past the released commit; bump manifest.json on main by hand"
+          # Something was merged after the released commit: bump on top of
+          # main instead, rather than leaving it at the old version.
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            git checkout -q origin/main
+            bump
           fi
+          git push origin HEAD:main
 
   package-extension:
     needs: bump-version

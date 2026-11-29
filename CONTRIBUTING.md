@@ -48,4 +48,4 @@ uv run prek run --all-files
 
 ## Releases (maintainers)
 
-Publish a GitHub release with a `vX.Y.Z` tag (`vX.Y.ZbN` for a beta, marked as pre-release). The release workflow then sets the version in `manifest.json` and `pyproject.toml`, moves the tag to that commit (which is what HACS installs), and attaches the Chrome extension zip. If `main` has moved on since the commit you released, it warns instead of bumping `main`, so bump the version there by hand (`manifest.json`, and `uv version <version>` for `pyproject.toml`).
+Publish a GitHub release with a `vX.Y.Z` tag (`vX.Y.ZbN` for a beta, marked as pre-release). The release workflow then sets the version in `manifest.json` and `pyproject.toml`, moves the tag to that commit (which is what HACS installs), bumps `main` the same way, and attaches the Chrome extension zip. Nothing needs to be bumped by hand.
