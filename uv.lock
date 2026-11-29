@@ -1048,7 +1048,7 @@ wheels = [
 
 [[package]]
 name = "ha-nest-protect"
-version = "0.4.2"
+version = "0.6.0b3"
 source = { virtual = "." }
 
 [package.dev-dependencies]

@@ -1,6 +1,7 @@
 [project]
 name = "ha-nest-protect"
-version = "0.4.2"
+# Kept in sync with manifest.json by the release workflow.
+version = "0.6.0b3"
 requires-python = ">=3.14.2"
 
 [dependency-groups]

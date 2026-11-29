@@ -10,7 +10,7 @@ on:
 
 jobs:
   lint:
-    name: "Python ${{ matrix.python-version }}"
+    name: "Lint (Python ${{ matrix.python-version }})"
     runs-on: ubuntu-latest
 
     strategy:

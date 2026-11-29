@@ -1,6 +1,6 @@
 """Tests for pynest models."""
 
-import datetime
+import datetime as dt
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -73,7 +73,7 @@ def test_nest_response_from_dict_returns_none_on_invalid():
 def test_nest_response_is_expired_with_buffer():
     """Test that is_expired respects the buffer parameter."""
     # Session expires in 4 minutes - within the 5 minute buffer
-    future = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=4)
+    future = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=4)
     expires_str = future.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     response = NestResponse(
@@ -96,7 +96,7 @@ def test_nest_response_is_expired_with_buffer():
 
 def test_nest_response_is_expired_without_buffer():
     """Test that is_expired works without buffer (past expiry)."""
-    past = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+    past = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)
     expires_str = past.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     response = NestResponse(
@@ -115,11 +115,11 @@ def test_nest_response_is_expired_without_buffer():
     assert response.is_expired(buffer_seconds=300) is True
 
 
-class _DstClock(datetime.datetime):
+class _DstClock(dt.datetime):
     """A clock whose local time runs on a fixed UTC offset, like a host on DST."""
 
-    utc: datetime.datetime
-    offset: datetime.timedelta
+    utc: dt.datetime
+    offset: dt.timedelta
 
     @classmethod
     def now(cls, tz=None):
@@ -130,20 +130,18 @@ class _DstClock(datetime.datetime):
 
 def test_google_auth_response_expiry_survives_dst_fall_back():
     """An expired token must not look valid again when local clocks fall back."""
-    clock = SimpleNamespace(
-        datetime=_DstClock, timedelta=datetime.timedelta, UTC=datetime.UTC
-    )
-    with patch("custom_components.nest_protect.pynest.models.datetime", clock):
+    clock = SimpleNamespace(datetime=_DstClock, timedelta=dt.timedelta, UTC=dt.UTC)
+    with patch("custom_components.nest_protect.pynest.models.dt", clock):
         # 01:30 PDT, half an hour before clocks go back to 01:00 PST.
-        _DstClock.utc = datetime.datetime(2026, 11, 1, 8, 30, tzinfo=datetime.UTC)
-        _DstClock.offset = datetime.timedelta(hours=-7)
+        _DstClock.utc = dt.datetime(2026, 11, 1, 8, 30, tzinfo=dt.UTC)
+        _DstClock.offset = dt.timedelta(hours=-7)
         auth = GoogleAuthResponse(
             access_token="t", scope="s", token_type="Bearer", expires_in=3600
         )
 
         # 70 minutes later local time reads 01:40 PST, before a naive 02:30 expiry.
-        _DstClock.utc += datetime.timedelta(minutes=70)
-        _DstClock.offset = datetime.timedelta(hours=-8)
+        _DstClock.utc += dt.timedelta(minutes=70)
+        _DstClock.offset = dt.timedelta(hours=-8)
         assert auth.is_expired() is True
 
 
