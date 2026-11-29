@@ -13,6 +13,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history, to check whether the bump can fast-forward main.
+          fetch-depth: 0
 
       - name: Retrieve version from tag name
         id: retrieve-version
@@ -37,8 +40,15 @@ jobs:
           git commit -m "Bump version to ${{ steps.retrieve-version.outputs.version }}"
 
           git tag -f -a ${{ github.event.release.tag_name }} -m "Release ${{ steps.retrieve-version.outputs.version }}"
-          git push origin HEAD:main
+          # The tag is what HACS installs, so it goes first and can't be
+          # blocked by main having moved on since the release was cut.
           git push origin -f ${{ github.event.release.tag_name }}
+
+          if git merge-base --is-ancestor origin/main HEAD; then
+            git push origin HEAD:main
+          else
+            echo "::warning::main has moved past the released commit; bump manifest.json on main by hand"
+          fi
 
   package-extension:
     needs: bump-version
