@@ -6,12 +6,12 @@ permissions:
 on:
   push:
     branches: [main]
+  # Every base branch, so stacked PRs are tested too.
   pull_request:
-    branches: [main]
 
 jobs:
   test:
-    name: "Python ${{ matrix.python-version }}"
+    name: "Tests (Python ${{ matrix.python-version }})"
     runs-on: ubuntu-latest
 
     strategy:
