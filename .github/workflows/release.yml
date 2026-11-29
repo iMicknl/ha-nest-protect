@@ -25,18 +25,23 @@ jobs:
           echo "version: $version_number"
           echo "version=$version_number" >> "$GITHUB_OUTPUT"
 
-      - name: Bump version in manifest.json
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Bump version in manifest.json and pyproject.toml
         run: |
           VERSION=${{ steps.retrieve-version.outputs.version }}
           jq --arg v "$VERSION" '.version = $v' custom_components/nest_protect/manifest.json > tmp.json
           mv tmp.json custom_components/nest_protect/manifest.json
+          # Also updates the project's entry in uv.lock.
+          uv version "$VERSION" --no-sync
 
       - name: Commit and push changes
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
 
-          git add custom_components/nest_protect/manifest.json
+          git add custom_components/nest_protect/manifest.json pyproject.toml uv.lock
           git commit -m "Bump version to ${{ steps.retrieve-version.outputs.version }}"
 
           git tag -f -a ${{ github.event.release.tag_name }} -m "Release ${{ steps.retrieve-version.outputs.version }}"
