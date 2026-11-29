@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
@@ -70,10 +70,10 @@ class NestResponse:
 
     def is_expired(self, buffer_seconds: int = 0):
         """Check if session is expired, with optional early-expiry buffer."""
-        expiry_date = datetime.datetime.strptime(
+        expiry_date = dt.datetime.strptime(
             self.expires_in, "%a, %d-%b-%Y %H:%M:%S %Z"
-        ).replace(tzinfo=datetime.UTC)
-        return expiry_date <= datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+        ).replace(tzinfo=dt.UTC)
+        return expiry_date <= dt.datetime.now(dt.UTC) + dt.timedelta(
             seconds=buffer_seconds
         )
 
@@ -281,20 +281,20 @@ class GoogleAuthResponse:
     expires_in: int
     # Google omits id_token on some refresh-token grants, so keep it optional.
     id_token: str | None = None
-    expiry_date: datetime.datetime = field(init=False)
+    expiry_date: dt.datetime = field(init=False)
 
     def __post_init__(self):
         """Set the expiry date during post init."""
         # UTC, so a DST change can't make an expired token look valid again.
-        self.expiry_date = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+        self.expiry_date = dt.datetime.now(dt.UTC) + dt.timedelta(
             seconds=self.expires_in
         )
 
     def is_expired(self, buffer_seconds: int = 0):
         """Check if access token is expired, with optional early-expiry buffer."""
-        return self.expiry_date <= datetime.datetime.now(
-            datetime.UTC
-        ) + datetime.timedelta(seconds=buffer_seconds)
+        return self.expiry_date <= dt.datetime.now(dt.UTC) + dt.timedelta(
+            seconds=buffer_seconds
+        )
 
 
 @dataclass

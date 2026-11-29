@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
+import datetime as dt
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -37,11 +37,11 @@ from custom_components.nest_protect.session import NestSessionManager
 def _make_nest_response(*, expired: bool = False) -> NestResponse:
     """Create a NestResponse for testing."""
     if expired:
-        dt = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+        expires_at = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)
     else:
-        dt = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=30)
+        expires_at = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=30)
 
-    expires_str = dt.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
+    expires_str = expires_at.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     return NestResponse(
         access_token="test-token",

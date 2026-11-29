@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import json
 from contextlib import ExitStack, contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -45,8 +45,8 @@ STREET = "1 Infinite Loop"
 
 
 def _nest_session(*, expired: bool = False) -> NestResponse:
-    delta = datetime.timedelta(minutes=-10 if expired else 30)
-    expires = datetime.datetime.now(datetime.UTC) + delta
+    delta = dt.timedelta(minutes=-10 if expired else 30)
+    expires = dt.datetime.now(dt.UTC) + delta
     return NestResponse(
         access_token=NEST_ACCESS_TOKEN,
         email=EMAIL,

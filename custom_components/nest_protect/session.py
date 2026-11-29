@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
+import datetime as dt
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -34,7 +34,7 @@ from .pynest.models import FirstDataAPIResponse, NestResponse
 def _isoformat(timestamp: float) -> str | None:
     if not timestamp:
         return None
-    return datetime.datetime.fromtimestamp(timestamp, datetime.UTC).isoformat()
+    return dt.datetime.fromtimestamp(timestamp, dt.UTC).isoformat()
 
 
 def _backoff_for(consecutive: int) -> int:

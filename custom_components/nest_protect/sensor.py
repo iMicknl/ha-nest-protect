@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -45,7 +45,7 @@ def smoke_co_status_to_state(state: int) -> str | None:
     return SMOKE_CO_STATUS_TO_STATE.get(state)
 
 
-def utc_secs_to_datetime(state: int) -> datetime.datetime | None:
+def utc_secs_to_datetime(state: int) -> dt.datetime | None:
     """Convert epoch seconds to an aware UTC datetime."""
     # Nest reports 0 when the event never happened (e.g. no self-test yet).
     if not state:
@@ -53,7 +53,7 @@ def utc_secs_to_datetime(state: int) -> datetime.datetime | None:
     return dt_util.utc_from_timestamp(state)
 
 
-def utc_secs_to_date(state: int) -> datetime.date | None:
+def utc_secs_to_date(state: int) -> dt.date | None:
     """Convert epoch seconds to its UTC calendar date."""
     if (value := utc_secs_to_datetime(state)) is None:
         return None
@@ -92,7 +92,7 @@ def milli_volt_to_percentage(state: int):
 class NestProtectSensorDescription(SensorEntityDescription):
     """Class to describe an Nest Protect sensor."""
 
-    value_fn: Callable[[Any], StateType | datetime.date] | None = None
+    value_fn: Callable[[Any], StateType | dt.date] | None = None
     bucket_type: BucketType | None = (
         None  # used to filter out sensors that are not supported by the device
     )
@@ -268,7 +268,7 @@ class NestProtectSensor(NestDescriptiveEntity, SensorEntity):
     entity_description: NestProtectSensorDescription
 
     @property
-    def native_value(self) -> StateType | datetime.date:
+    def native_value(self) -> StateType | dt.date:
         """Return the state of the sensor."""
         state = self.bucket.value.get(self.entity_description.source_key)
         if state is None:

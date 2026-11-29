@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-import datetime
+import datetime as dt
 import logging
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -241,7 +241,7 @@ async def test_startup_reuses_persisted_session(
     config_entry_with_cookies: MockConfigEntry,
 ):
     """Test that a valid persisted session skips Google re-auth."""
-    future = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=30)
+    future = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=30)
     expires_str = future.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     stored_data = {
@@ -287,7 +287,7 @@ async def test_startup_falls_through_on_expired_session(
     config_entry_with_cookies: MockConfigEntry,
 ):
     """Test that an expired persisted session triggers cookie re-auth."""
-    past = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+    past = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)
     expires_str = past.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     stored_data = {
@@ -342,7 +342,7 @@ async def test_startup_falls_through_on_401_from_persisted_session(
     config_entry_with_cookies: MockConfigEntry,
 ):
     """Test that a 401 from persisted session triggers cookie re-auth."""
-    future = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=30)
+    future = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=30)
     expires_str = future.strftime("%a, %d-%b-%Y %H:%M:%S") + " GMT"
 
     stored_data = {
@@ -400,7 +400,7 @@ async def test_subscriber_runs_as_entry_background_task(
     config_entry_with_cookies: MockConfigEntry,
 ):
     """The subscriber is tied to the entry so HA cancels it on unload."""
-    future = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=30)
+    future = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=30)
     stored_data = {
         "nest_session": {
             "access_token": "persisted-token",
