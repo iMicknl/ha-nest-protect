@@ -6,15 +6,12 @@ requires-python = ">=3.14.2"
 
 [dependency-groups]
 dev = [
-    "homeassistant>=2026.10.2",
+    "homeassistant>=2026.11.3",
     "prek>=0.5.11",
     "ruff>=0.17.6",
 ]
 test = [
-    "pytest>=8.0",
-    "pytest-asyncio>=0.23.8",
-    "pytest-homeassistant-custom-component>=0.13.375",
-    "pytest-socket>=0.8.1",
+    "pytest-homeassistant>=2026.11.3",
     "pytest-timeout>=2.3",
     "protobuf>=7.36.2",
     "googleapis-common-protos>=1.76.0",
@@ -25,6 +22,8 @@ test = [
 timeout = 10
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx"
 
 [tool.ruff]
 extend-exclude = [

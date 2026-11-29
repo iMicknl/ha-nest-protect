@@ -6,7 +6,6 @@ import pytest
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.entity import Entity
 
 from custom_components.nest_protect.binary_sensor import (
     NestProtectBinarySensor,
@@ -21,12 +20,6 @@ from custom_components.nest_protect.sensor import NestHomeSensor, NestProtectSen
 from custom_components.nest_protect.switch import NestProtectSwitch
 
 from .test_device_discovery import _make_entry, _setup, _setup_data
-
-# Older HA always removes and re-adds an entity on rename; the hook is unused there.
-pytestmark = pytest.mark.skipif(
-    not hasattr(Entity, "async_entity_id_changed"),
-    reason="In-place entity_id changes need HA 2026.11",
-)
 
 
 @pytest.mark.parametrize(

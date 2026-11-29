@@ -17,6 +17,12 @@ updates:
      interval: weekly
      time: "08:00"
    open-pull-requests-limit: 10
+   groups:
+     # pytest-homeassistant pins an exact homeassistant release, so neither can be bumped alone.
+     home-assistant:
+       patterns:
+         - "homeassistant"
+         - "pytest-homeassistant"
 
  - package-ecosystem: github-actions
    directory: "/"
