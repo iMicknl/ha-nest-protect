@@ -1,6 +1,7 @@
 [project]
 name = "ha-nest-protect"
-version = "0.4.2"
+# Placeholder: the released version lives in manifest.json, set by release.yml.
+version = "0.0.0"
 requires-python = ">=3.14.2"
 
 [dependency-groups]
