@@ -557,15 +557,16 @@ def test_streambody_frame_matches_the_observeresponse_encoding():
 
 
 def test_streambody_status_comes_from_googleapis_common_protos():
-    """StreamBody is generated locally; its Status still comes from upstream.
+    """StreamBody is generated locally; its Status is copied from upstream.
 
-    google/rpc/status.proto is deliberately left source-only so we don't
-    register a second `google/rpc/status.proto` in the default descriptor pool.
+    google/rpc/status.proto is source-only, so the private pool's copy must be
+    googleapis-common-protos' definition rather than one we generated.
     """
     from google.rpc import status_pb2 as upstream
 
-    body = streambody_pb2.StreamBody()
-    assert body.status.DESCRIPTOR is upstream.Status.DESCRIPTOR
+    status = streambody_pb2.StreamBody().status.DESCRIPTOR
+    assert status is not upstream.Status.DESCRIPTOR
+    assert status.file.serialized_pb == upstream.DESCRIPTOR.serialized_pb
 
 
 def test_parse_observe_buffer_single_frame():
@@ -765,6 +766,26 @@ def test_ingest_bolt_lock_resource_meta_marks_locks_present():
     assert client._locks_present is True
     assert client._seen_resource_metas is True
     assert client._initial_metas_continue is False
+
+
+def test_ingest_records_the_type_of_every_resource():
+    """Resource types show in diagnostics whether Nest serves a device over gRPC."""
+    client = _make_client()
+    inner = v2_pb2.ObserveResponse.ObserveResponse()
+    for resource_id, resource_type in (
+        ("DEVICE_18B4300000000001", "nest.resource.NestProtect2BatteryPoweredResource"),
+        ("STRUCTURE_1", "google.resource.StructureResource"),
+    ):
+        meta = inner.resourceMetas.add()
+        meta.resourceId = resource_id
+        meta.type = resource_type
+
+    client._ingest_observe_response(inner)
+
+    assert client.resource_types == {
+        "DEVICE_18B4300000000001": "nest.resource.NestProtect2BatteryPoweredResource",
+        "STRUCTURE_1": "google.resource.StructureResource",
+    }
 
 
 def test_ingest_tracks_the_initial_meta_continuation_flag():

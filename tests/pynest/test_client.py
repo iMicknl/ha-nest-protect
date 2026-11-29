@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestServer
 from custom_components.nest_protect.pynest.client import (
     REQUEST_TIMEOUT,
     NestClient,
+    collect_set_cookies,
     merge_cookies,
     parse_retry_after,
 )
@@ -119,7 +120,7 @@ async def test_authenticate_unexpected_jwt_response(socket_enabled):
     """An unexpected JWT response shape raises a pynest exception."""
 
     async def make_jwt_response(request):
-        return web.json_response({"jwt": "token", "unexpected": True})
+        return web.json_response(["not", "an", "object"])
 
     app = web.Application()
     app.router.add_post("/jwt", make_jwt_response)
@@ -763,3 +764,243 @@ async def test_short_requests_use_request_timeout():
     # authenticate() sends two requests: the JWT exchange and /session.
     assert len(requests) == len(calls) + 1
     assert all(r.kwargs.get("timeout") is REQUEST_TIMEOUT for r in requests)
+
+
+def test_collect_set_cookies_keeps_value_set_next_to_a_deletion():
+    """A deletion of a stale copy must not undo a rotation in the same response."""
+    new_cookies, expired = collect_set_cookies(
+        [
+            (
+                "__Secure-1PSIDTS=fresh; Domain=.google.com; Path=/; Secure; "
+                "Expires=Fri, 01-Jan-2100 00:00:00 GMT"
+            ),
+            (
+                "__Secure-1PSIDTS=; Domain=accounts.google.com; Path=/; "
+                "Expires=Mon, 01-Jan-1990 00:00:00 GMT"
+            ),
+            "LSOLH=; Max-Age=0",
+        ]
+    )
+
+    assert new_cookies == {"__Secure-1PSIDTS": "fresh"}
+    assert expired == {"LSOLH"}
+
+
+@pytest.mark.enable_socket
+async def test_get_access_token_from_cookies_keeps_rotated_cookie_despite_deletion(
+    socket_enabled,
+):
+    """Google setting and deleting the same name keeps the new value.
+
+    aiohttp's response.cookies holds one morsel per name, so a trailing
+    deletion used to drop the cookie from the header entirely.
+    """
+
+    async def make_token_response(request):
+        response = web.json_response(
+            {
+                "token_type": "Bearer",
+                "access_token": "new-access-token",
+                "scope": "The scope",
+                "login_hint": "login-hint",
+                "expires_in": 3600,
+                "id_token": "",
+                "session_state": {"prop": "value"},
+            }
+        )
+        response.headers.add(
+            "Set-Cookie",
+            "__Secure-1PSIDTS=fresh; Domain=.google.com; Path=/; Secure; "
+            "Max-Age=63072000",
+        )
+        response.headers.add(
+            "Set-Cookie",
+            "__Secure-1PSIDTS=; Domain=accounts.google.com; Path=/; Max-Age=0",
+        )
+        return response
+
+    app = web.Application()
+    app.router.add_get("/issue-token", make_token_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        url = server.make_url("/issue-token")
+        await nest_client.get_access_token_from_cookies(
+            str(url), "SID=sid; __Secure-1PSIDTS=old"
+        )
+
+    assert nest_client.cookies == "SID=sid; __Secure-1PSIDTS=fresh"
+
+
+def test_collect_set_cookies_ignores_unknown_attributes():
+    """Google's Priority attribute and unknown flags must not create or drop cookies."""
+    new_cookies, expired = collect_set_cookies(
+        [
+            (
+                "SIDCC=abc; expires=Fri, 01-Jan-2100 00:00:00 GMT; path=/; "
+                "domain=.google.com; priority=high"
+            ),
+            (
+                "__Secure-1PSIDTS=fresh; Domain=.google.com; Path=/; Secure; "
+                "HttpOnly; Priority=HIGH; SameParty"
+            ),
+            "__Secure-3PSIDCC=; Max-Age=0; Partitioned",
+            "no-equals-sign; Path=/",
+        ]
+    )
+
+    assert new_cookies == {"SIDCC": "abc", "__Secure-1PSIDTS": "fresh"}
+    assert expired == {"__Secure-3PSIDCC"}
+
+
+@pytest.mark.enable_socket
+async def test_get_access_token_from_cookies_ignores_new_fields(socket_enabled):
+    """A field Google adds to its token response must not break sign-in."""
+
+    async def make_token_response(request):
+        return web.json_response(
+            {
+                "token_type": "Bearer",
+                "access_token": "new-access-token",
+                "scope": "The scope",
+                "expires_in": 3600,
+                "field_google_added": True,
+            }
+        )
+
+    app = web.Application()
+    app.router.add_get("/issue-token", make_token_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        url = server.make_url("/issue-token")
+        auth = await nest_client.get_access_token_from_cookies(str(url), "cookies")
+
+    assert auth.access_token == "new-access-token"
+
+
+@pytest.mark.enable_socket
+async def test_authenticate_ignores_new_session_fields(socket_enabled):
+    """A field Nest adds to its session response must not break sign-in."""
+
+    async def issue_jwt(request):
+        return web.json_response({"jwt": "nest-jwt", "field_nest_added": 1})
+
+    async def session_response(request):
+        return web.json_response(
+            {
+                "access_token": "nest-token",
+                "email": "user@example.com",
+                "expires_in": "Fri, 01-Jan-2100 00:00:00 GMT",
+                "userid": "example-user",
+                "is_superuser": False,
+                "language": "en_US",
+                "weave": {},
+                "user": "user.example-user",
+                "is_staff": False,
+                "field_nest_added": {"some": "value"},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/issue_jwt", issue_jwt)
+    app.router.add_get("/session", session_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.NEST_AUTH_URL_JWT",
+                f"{base}/issue_jwt",
+            ),
+        ):
+            nest_session = await nest_client.authenticate("google-token")
+
+    assert nest_session.userid == "example-user"
+
+
+@pytest.mark.enable_socket
+async def test_get_first_data_ignores_new_fields(socket_enabled):
+    """Fields Nest adds to app_launch or to a bucket must not break setup."""
+
+    async def api_response(request):
+        return web.json_response(
+            {
+                "updated_buckets": [
+                    {
+                        "object_key": "topaz.A",
+                        "object_revision": 1,
+                        "object_timestamp": 1,
+                        "value": {"serial_number": "SERIAL_A"},
+                        "field_nest_added": 1,
+                    }
+                ],
+                "service_urls": {"urls": {"transport_url": "https://t.example.com"}},
+                "weather_for_structures": {},
+                "2fa_enabled": False,
+                "field_nest_added": 1,
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/api/0.1/user/example-user/app_launch", api_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.APP_LAUNCH_URL_FORMAT",
+                "{host}/api/0.1/user/{user_id}/app_launch",
+            ),
+        ):
+            result = await nest_client.get_first_data("access-token", "example-user")
+
+    assert [b.object_key for b in result.updated_buckets] == ["topaz.A"]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize(
+    "make_response",
+    [
+        pytest.param(
+            lambda: web.json_response({"error": "unavailable"}, status=503), id="json"
+        ),
+        pytest.param(
+            lambda: web.Response(
+                text="<html>Service Unavailable</html>",
+                status=503,
+                content_type="text/html",
+            ),
+            id="html",
+        ),
+    ],
+)
+async def test_get_first_data_server_error_is_transient(socket_enabled, make_response):
+    """A Nest outage on app_launch must not look like a rejected session.
+
+    Setup treats a PynestException there as a rejected persisted session and
+    asks Google for a new token, which an outage doesn't call for.
+    """
+
+    async def api_response(request):
+        return make_response()
+
+    app = web.Application()
+    app.router.add_post("/api/0.1/user/example-user/app_launch", api_response)
+
+    async with TestServer(app) as server, ClientSession() as session:
+        nest_client = NestClient(session)
+        base = str(server.make_url("")).rstrip("/")
+        with (
+            patch.object(nest_client.environment, "host", base),
+            patch(
+                "custom_components.nest_protect.pynest.client.APP_LAUNCH_URL_FORMAT",
+                "{host}/api/0.1/user/{user_id}/app_launch",
+            ),
+            pytest.raises(NestServiceException),
+        ):
+            await nest_client.get_first_data("access-token", "example-user")

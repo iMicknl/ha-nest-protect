@@ -10,7 +10,8 @@
       "invalid_issue_token": "Invalid issue token URL. Must start with {accounts_url} and contain the issueToken action.",
       "invalid_cookies": "Invalid cookies format. Ensure you copied the complete cookie header from the oauth2/iframe request.",
       "invalid_code": "Invalid authentication code. Make sure you copied the complete code from the extension.",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "no_homes_selected": "Select at least one home."
     },
     "step": {
       "user": {
@@ -21,7 +22,7 @@
       },
       "auth_method": {
         "title": "Authentication Method",
-        "description": "Choose how to connect your Nest account. The Chrome Extension method is recommended for most users.",
+        "description": "Choose how to connect your Nest account. The Chrome Extension method is recommended for most users.\n\nIf browser credentials (extension or manual) keep expiring within hours, for example because the browser you copied them from stays open and signed in to Google, use **Master token (experimental)** instead.",
         "data": {
           "method": "Method"
         }
@@ -59,7 +60,37 @@
           "issue_token": "Full URL starting with {issue_token_prefix}...",
           "cookies": "Complete cookie string from the oauth2/iframe request headers"
         }
+      },
+      "homes": {
+        "title": "Choose your homes",
+        "description": "Your Nest account has more than one home. Choose the homes to add to Home Assistant. Devices in other homes are not added.\n\nWhen every home is selected, homes added to the account later are added too.",
+        "data": {
+          "homes": "Homes"
+        },
+        "data_description": {
+          "homes": "The Nest homes whose devices this entry adds"
+        }
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Choose your homes",
+        "description": "Choose the homes to add to Home Assistant. Devices in homes that are no longer selected are removed.\n\nWhen every home is selected, homes added to the account later are added too.",
+        "data": {
+          "homes": "Homes"
+        },
+        "data_description": {
+          "homes": "The Nest homes whose devices this entry adds"
+        }
+      }
+    },
+    "error": {
+      "no_homes_selected": "Select at least one home."
+    },
+    "abort": {
+      "not_loaded": "Nest Protect must be set up before you can choose homes. Fix the setup error, then try again."
     }
   },
   "entity": {
@@ -141,6 +172,9 @@
       "current_temperature": {
         "name": "Temperature"
       },
+      "last_updated_at": {
+        "name": "Last updated"
+      },
       "smoke_status_sensor": {
         "name": "Smoke alarm state",
         "state": {
@@ -183,6 +217,9 @@
       "night_light_enable": {
         "name": "Pathlight"
       },
+      "night_light_continuous": {
+        "name": "Pathlight always on"
+      },
       "ntp_green_led_enable": {
         "name": "Nightly promise"
       },
@@ -192,6 +229,12 @@
       "steam_detection_enable": {
         "name": "Steam check"
       }
+    }
+  },
+  "issues": {
+    "protects_without_data": {
+      "title": "Nest sends no data for some Protects",
+      "description": "Nest lists {count} Protect(s) in {homes} without sending any data for them, so they can't be added to Home Assistant: {devices}.\n\nThis can last a few hours after a Protect is added, reset or moved to another account in the Nest or Google Home app. Once Nest sends their data, reload the integration if they don't appear on their own.\n\nIf you removed one of these Protects, you can ignore this issue. If a Protect you still use stays missing, open an issue on GitHub and attach the diagnostics of this integration."
     }
   }
 }
