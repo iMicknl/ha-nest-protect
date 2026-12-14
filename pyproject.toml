@@ -13,7 +13,7 @@ dev = [
 test = [
     "pytest-homeassistant>=2026.11.3",
     "pytest-timeout>=2.3",
-    "protobuf>=7.36.2",
+    "protobuf>=7.37.0",
     "googleapis-common-protos>=1.76.0",
     "gpsoauth>=3.0.1",
 ]
