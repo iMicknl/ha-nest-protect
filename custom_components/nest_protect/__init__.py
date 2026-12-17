@@ -33,12 +33,14 @@ from .const import (
     CONF_ACCOUNT_TYPE,
     CONF_ANDROID_ID,
     CONF_COOKIES,
+    CONF_FOYER_TOKEN,
     CONF_GOOGLE_EMAIL,
     CONF_HOMES,
     CONF_ISSUE_TOKEN,
     CONF_MASTER_TOKEN,
     CONF_REFRESH_TOKEN,
     DOMAIN,
+    FOYER_STALE_AFTER_SECONDS,
     LOCK_AUTH_SETTLE_SECONDS,
     LOGGER,
     MAX_AUTH_FAILURES,
@@ -48,10 +50,12 @@ from .const import (
     SERVICE_ERROR_MIN_SECONDS,
     STORAGE_KEY_FORMAT,
     STORAGE_VERSION,
+    STREAM_STALE_AFTER_SECONDS,
     SUBSCRIBE_FAST_RESPONSE_WARNING,
     SUBSCRIBE_HEALTHY_SECONDS,
     SUBSCRIBE_MIN_INTERVAL_SECONDS,
 )
+from .foyer import FoyerCoordinator
 from .homes import (
     DEVICE_BUCKET_TYPES,
     account_homes,
@@ -89,9 +93,10 @@ class HomeAssistantNestProtectData:
 
     devices: dict[str, Bucket]
     areas: dict[str, str]
-    client: NestClient
-    session_manager: NestSessionManager
-    grpc_lock_client: GrpcLockClient
+    # These three are None for an entry that reads from Foyer instead of Nest.
+    client: NestClient | None
+    session_manager: NestSessionManager | None
+    grpc_lock_client: GrpcLockClient | None
     stream_health: StreamHealth
     subscription_task: asyncio.Task | None = None
     lock_observe_task: asyncio.Task | None = None
@@ -110,6 +115,8 @@ class HomeAssistantNestProtectData:
     homes: dict[str, str] = field(default_factory=dict)
     # Bucket keys, including swarm device keys, of homes that aren't selected.
     excluded_keys: set[str] = field(default_factory=set)
+    # Where the data comes from, if not from Nest.
+    foyer: FoyerCoordinator | None = None
 
 
 type NestProtectConfigEntry = ConfigEntry[HomeAssistantNestProtectData]
@@ -133,8 +140,10 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     LOGGER.debug("Migration to version %s successful", config_entry.version)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) -> None:
-    """Set up Nest Protect from a config entry."""
+async def _async_sign_in_to_nest(
+    hass: HomeAssistant, entry: NestProtectConfigEntry, store: Store
+) -> tuple[NestClient, NestSessionManager, FirstDataAPIResponse]:
+    """Sign in to Nest and read every bucket."""
     issue_token = entry.data.get(CONF_ISSUE_TOKEN)
     cookies = entry.data.get(CONF_COOKIES)
     refresh_token = entry.data.get(CONF_REFRESH_TOKEN)
@@ -152,10 +161,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) 
     client.master_token = master_token
     client.google_email = google_email
     client.android_id = android_id
-
-    store = Store(
-        hass, STORAGE_VERSION, STORAGE_KEY_FORMAT.format(entry_id=entry.entry_id)
-    )
 
     session_manager = NestSessionManager(
         client=client,
@@ -179,6 +184,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) 
 
     if data is None:
         raise ConfigEntryAuthFailed("No credentials available")
+
+    return client, session_manager, data
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) -> None:
+    """Set up Nest Protect from a config entry."""
+    store = Store(
+        hass, STORAGE_VERSION, STORAGE_KEY_FORMAT.format(entry_id=entry.entry_id)
+    )
+    foyer: FoyerCoordinator | None = None
+    client: NestClient | None = None
+    session_manager: NestSessionManager | None = None
+
+    if CONF_FOYER_TOKEN in entry.data:
+        foyer = FoyerCoordinator(hass, entry)
+        await foyer.async_config_entry_first_refresh()
+        # An entry that used to sign in to Nest has a session stored.
+        await store.async_remove()
+        data = foyer.first_data()
+    else:
+        client, session_manager, data = await _async_sign_in_to_nest(hass, entry, store)
 
     homes = account_homes(data.updated_buckets)
     excluded_keys: set[str] = set()
@@ -237,15 +263,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) 
         areas=areas,
         client=client,
         session_manager=session_manager,
-        grpc_lock_client=GrpcLockClient(client),
+        grpc_lock_client=GrpcLockClient(client) if client else None,
         widget_tracks=widget_tracks,
         safety_summaries=safety_summaries,
         structure_names=structure_names,
-        stream_health=StreamHealth(hass, entry.entry_id),
+        stream_health=StreamHealth(
+            hass,
+            entry.entry_id,
+            FOYER_STALE_AFTER_SECONDS if foyer else STREAM_STALE_AFTER_SECONDS,
+        ),
         listed_device_keys=listed_device_keys,
         protects_without_data=_protects_without_data(data.updated_buckets),
         homes=homes,
         excluded_keys=excluded_keys,
+        foyer=foyer,
     )
     entry.runtime_data = entry_data
     # The first data fetch above counts as a response and starts the deadline.
@@ -256,6 +287,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestProtectConfigEntry) 
     _async_report_protects_without_data(hass, entry, entry_data)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if foyer:
+        # Listening is also what keeps the coordinator polling.
+        entry.async_on_unload(foyer.async_add_listener(foyer.async_publish))
+        return
 
     _register_subscribe_task(hass, entry, data)
 
@@ -408,6 +444,10 @@ def _async_remove_stale_devices(
         # locks are discovered later over gRPC, so anything else is kept unless
         # it is a home that is no longer selected.
         bucket_keys = _device_bucket_keys(hass, device.id)
+        if entry_data.foyer and bucket_keys.isdisjoint(entry_data.excluded_keys):
+            # Foyer lists no temperature sensors, and a Protect that it leaves out
+            # once might be back the next time, so missing doesn't mean removed.
+            continue
         if not any(
             domain == DOMAIN and identifier in entry_data.excluded_keys
             for domain, identifier in device.identifiers

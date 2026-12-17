@@ -14,6 +14,7 @@ from . import HomeAssistantNestProtectData, NestProtectConfigEntry
 from .const import (
     CONF_ANDROID_ID,
     CONF_COOKIES,
+    CONF_FOYER_TOKEN,
     CONF_GOOGLE_EMAIL,
     CONF_ISSUE_TOKEN,
     CONF_MASTER_TOKEN,
@@ -28,6 +29,7 @@ from .pynest.models import FirstDataAPIResponse
 TO_REDACT = [
     CONF_ANDROID_ID,
     CONF_COOKIES,
+    CONF_FOYER_TOKEN,
     CONF_GOOGLE_EMAIL,
     CONF_ISSUE_TOKEN,
     CONF_MASTER_TOKEN,
@@ -67,6 +69,9 @@ TO_REDACT = [
     "zip",
 ]
 
+# Foyer has no IDs for rooms, so these hold the names that people gave them.
+TO_REDACT_FOYER = [*TO_REDACT, "description", "where_id"]
+
 NO_VALID_SESSION = "no_valid_session"
 
 
@@ -84,6 +89,16 @@ async def async_get_config_entry_diagnostics(
     )
     if entry_data is None:
         return async_redact_data(data, TO_REDACT)
+
+    if entry_data.foyer:
+        data |= {
+            "foyer": entry_data.foyer.diagnostics(),
+            "devices": {
+                key: dataclasses.asdict(bucket)
+                for key, bucket in entry_data.devices.items()
+            },
+        }
+        return async_redact_data(data, TO_REDACT_FOYER)
 
     app_launch, error = await _async_fetch_app_launch(entry_data)
 
@@ -147,6 +162,13 @@ async def async_get_device_diagnostics(
         ),
         None,
     )
+    if entry_data.foyer:
+        if bucket is not None:
+            data["bucket"] = dataclasses.asdict(bucket)
+            readings = entry_data.foyer.diagnostics()["readings"]
+            data["readings"] = readings.get(bucket.object_key)
+        return async_redact_data(data, TO_REDACT_FOYER)
+
     if bucket is None:
         return _redact(data, entry_data)
 

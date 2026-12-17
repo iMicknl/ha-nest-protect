@@ -18,9 +18,15 @@ class StreamHealth:
     the stream also goes stale when the subscriber task stops altogether.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        stale_after: int = STREAM_STALE_AFTER_SECONDS,
+    ) -> None:
         """Initialize."""
         self._hass = hass
+        self._stale_after = stale_after
         self.signal = f"{DOMAIN}_stream_health_{entry_id}"
         self.available = True
         self._cancel_stale_timer: CALLBACK_TYPE | None = None
@@ -30,7 +36,7 @@ class StreamHealth:
         """Record that Nest answered a subscribe request."""
         self.async_stop()
         self._cancel_stale_timer = async_call_later(
-            self._hass, STREAM_STALE_AFTER_SECONDS, self._async_mark_stale
+            self._hass, self._stale_after, self._async_mark_stale
         )
         if not self.available:
             self.available = True
@@ -54,7 +60,7 @@ class StreamHealth:
     def _async_mark_stale(self, _now: datetime) -> None:
         self._cancel_stale_timer = None
         self._async_set_unavailable(
-            f"No updates from Nest for {STREAM_STALE_AFTER_SECONDS // 60} minutes"
+            f"No updates from Nest for {self._stale_after // 60} minutes"
         )
 
     @callback

@@ -24,11 +24,15 @@ CONF_MASTER_TOKEN: Final = "master_token"
 CONF_GOOGLE_EMAIL: Final = "google_email"
 CONF_ANDROID_ID: Final = "android_id"
 CONF_OAUTH_TOKEN: Final = "oauth_token"
+# Refresh token for Google Home's Foyer API. Entries that have it never contact Nest.
+CONF_FOYER_TOKEN: Final = "foyer_token"
+CONF_REDIRECT: Final = "redirect"
 # Option: structure IDs of the homes to add. Absent means every home.
 CONF_HOMES: Final = "homes"
 CREDENTIAL_KEYS: Final = (
     CONF_ANDROID_ID,
     CONF_COOKIES,
+    CONF_FOYER_TOKEN,
     CONF_GOOGLE_EMAIL,
     CONF_ISSUE_TOKEN,
     CONF_MASTER_TOKEN,
@@ -81,3 +85,12 @@ STREAM_RETRY_BUFFER_SECONDS: Final = 10 * 60
 STREAM_STALE_AFTER_SECONDS: Final = (
     2 * SUBSCRIBE_TIMEOUT_SECONDS + STREAM_RETRY_BUFFER_SECONDS
 )
+
+# Foyer has no long-poll, so ask for the state this often.
+FOYER_POLL_SECONDS: Final = 30
+# Google now and then leaves a Protect out of one reply, or sends no readings because it's
+# offline. Its entities become unknown when that happens this many times in a row.
+FOYER_MISSED_REPLIES: Final = 3
+# Replacement dates and new Protects don't need to show up straight away.
+FOYER_HOMES_SECONDS: Final = 60 * 60
+FOYER_STALE_AFTER_SECONDS: Final = 5 * 60
