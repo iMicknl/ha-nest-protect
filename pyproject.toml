@@ -121,6 +121,7 @@ ignore = [
 "custom_components/nest_protect/switch.py" = ["ERA001"]
 "custom_components/nest_protect/const.py" = ["S105"]
 "custom_components/nest_protect/config_flow.py" = ["BLE001", "PLR2004"]
+"custom_components/nest_protect/aiofoyer/auth.py" = ["S105"]  # public addresses, not secrets
 "custom_components/nest_protect/pynest/models.py" = ["N815", "ERA001"]
 "custom_components/nest_protect/pynest/client.py" = ["ERA001", "TRY002", "PLR2004", "S311"]
 "custom_components/nest_protect/pynest/const.py" = ["S105"]
