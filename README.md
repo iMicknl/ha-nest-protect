@@ -88,6 +88,32 @@ If you prefer not to use the extension, you can extract the credentials manually
 
 (adapted from [homebridge-nest documentation](https://github.com/chrisjshull/homebridge-nest))
 
+### Experimental: Google Home
+
+> [!WARNING]
+> **Experimental.** This uses an unofficial Google service, which Google might change or block at any time. Don't rely on it as your only smoke or CO alert: the Protect itself is the alarm.
+
+This method reads your Protects from Google Home. It doesn't contact `home.nest.com`, and it needs no browser cookies or master token. Home Assistant stores a token that is limited to your Nest account, in its configuration and backups.
+
+To sign in, choose **Google Home (experimental)** and follow the steps in the form. You need Chrome on a computer, because you copy a value from its Developer Tools.
+
+To switch an existing entry, go to **Settings → Devices & services → Nest Protect**, open the entry's menu (⋮) and choose **Reconfigure**, or use the re-authentication prompt. Home Assistant matches your Protects by the device ID that Nest gave them, so their devices, entities and history are kept. If it can't match them, it changes nothing.
+
+Google Home sends less than Nest does. An entry that uses it has the following for each Protect:
+
+- Smoke and CO status and alarm state. A state that Google doesn't send, or that the integration doesn't recognise, is unknown and never OK. An alarm is always an emergency, because Google Home doesn't tell a warning or a test apart.
+- Alarm hushed, online, battery health and replacement date.
+- Battery level and voltage. Google Home rounds the voltage down to 0.1 V, so the level can be about 10 percentage points out.
+
+It doesn't have the following. If you switch an existing entry, these entities become unavailable:
+
+- Settings: pathlight, nightly promise, heads-up and steam check.
+- Heat status, occupancy, line power, CO previous peak, component tests and the dates of the last tests.
+- The home's safety warnings and failures.
+- Temperature sensors and Nest × Yale locks.
+
+Home Assistant asks for the state of your Protects every 30 seconds. If Google leaves one Protect's readings out of three answers in a row, its entities become unknown. If there's no answer at all for five minutes, all the entities become unavailable.
+
 ### Experimental: Master token
 
 > [!WARNING]

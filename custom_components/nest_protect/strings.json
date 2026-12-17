@@ -14,6 +14,16 @@
           "method": "Method"
         }
       },
+      "google_home": {
+        "title": "Sign in to Google Home (experimental)",
+        "description": "**Experimental:** this uses an unofficial Google service, which Google might change or block at any time. It reads your Protects from Google Home and doesn't use home.nest.com, browser cookies or a master token. It can't change settings, and it leaves out some sensors, temperature sensors and locks. The README has the full list.\n\n1. On a computer, open the [Google sign-in page]({login_url}) in Chrome. Don't sign in yet.\n2. On that page, open **Developer Tools** (F12, or Option+Command+I on a Mac), select the **Network** tab and select **Preserve log**.\n3. Sign in with the Google account that has your Protects, and allow access.\n4. The page then seems to do nothing, which is expected. In the **Network** tab, press Ctrl+F (Command+F on a Mac) and search for `oauth2redirect`.\n5. Open the result and copy the whole **Location** value, which starts with `com.googleusercontent.apps`.\n6. Paste it here within a few minutes.\n\n⚠️ Do not share this value. It gives access to your Nest account.",
+        "data": {
+          "redirect": "Location value"
+        },
+        "data_description": {
+          "redirect": "Starts with com.googleusercontent.apps and contains code="
+        }
+      },
       "master_token": {
         "title": "Connect with a Master Token (experimental)",
         "description": "**Experimental:** this uses an unofficial Google sign-in flow, which Google may change or block at any time. It creates a long-lived login, the same kind the mobile apps use. It stops working if you change your Google password or Google signs it out for security reasons.\n\n1. Open an **Incognito/Private** window and go to [Google EmbeddedSetup]({embedded_setup_url})\n2. Sign in with the Google account that owns your Nest devices (2-step verification is fine)\n3. If asked **\"Who will be using this device?\"**, choose **I will be using this device**\n4. Click **I agree** if prompted. The page may then show a spinner forever — that is expected, ignore it.\n5. Open **Developer Tools** (F12) → **Application** tab → **Cookies** → `{accounts_url}`\n6. Find the cookie named **`oauth_token`** and copy its **Value** (it starts with `oauth2_4/`)\n7. Enter your Google email and paste that value below\n\nThe `oauth_token` expires within minutes and works only once. If setup fails, repeat the steps to get a new one.\n\n⚠️ The master token gives lasting access to your whole Google account, not just Nest, and is stored in your Home Assistant configuration and backups. Do not share it. To revoke it, change your Google password.",
@@ -66,11 +76,14 @@
       "invalid_cookies": "Invalid cookies format. Ensure you copied the complete cookie header from the oauth2/iframe request.",
       "invalid_code": "Invalid authentication code. Make sure you copied the complete code from the extension.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "no_homes_selected": "Select at least one home."
+      "no_homes_selected": "Select at least one home.",
+      "invalid_redirect": "Google didn't accept that value. Open the sign-in page again from this form, sign in, and copy the whole Location value.",
+      "no_protects": "Google Home lists no Nest Protects for this account. Sign in with the account that shows them in the Google Home app."
     },
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "wrong_account": "The credentials belong to a different Nest account than the one configured. Sign in with the original account, or add the other account as a new entry."
+      "wrong_account": "The credentials belong to a different Nest account than the one configured. Sign in with the original account, or add the other account as a new entry.",
+      "protects_not_found": "The Protects that are already in Home Assistant couldn't be matched to this Google account, so nothing was changed. Check that you signed in with the right account, then try again."
     }
   },
   "options": {
